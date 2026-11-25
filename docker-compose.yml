@@ -1,0 +1,107 @@
+services:
+  # 1. Message Broker: RabbitMQ
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: iot-rabbitmq
+    ports:
+      - "5672:5672"     # AMQP protocol
+      - "15672:15672"   # Web Management UI
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    networks:
+      - iot-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 2. Sensor API (ASP.NET Core Minimal API)
+  sensor-api:
+    build:
+      context: ./src
+      dockerfile: SensorApi/Dockerfile
+    container_name: iot-sensor-api
+    ports:
+      - "5000:5000"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:5000
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__UserName=guest
+      - RabbitMQ__Password=guest
+      - ConnectionStrings__DefaultConnection=Data Source=/data/iot_sensor.db
+    volumes:
+      - iot-db-data:/data
+    networks:
+      - iot-network
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  # 3. Monitor Worker (Background Consumer + Threshold Checking)
+  monitor-worker:
+    build:
+      context: ./src
+      dockerfile: MonitorWorker/Dockerfile
+    container_name: iot-monitor-worker
+    environment:
+      - DOTNET_ENVIRONMENT=Production
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__UserName=guest
+      - RabbitMQ__Password=guest
+      - ConnectionStrings__DefaultConnection=Data Source=/data/iot_sensor.db
+    volumes:
+      - iot-db-data:/data
+    networks:
+      - iot-network
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      sensor-api:
+        condition: service_started
+
+  # 4. Notification Service & Web Dashboard (SignalR)
+  notification-service:
+    build:
+      context: ./src
+      dockerfile: NotificationService/Dockerfile
+    container_name: iot-notification-service
+    ports:
+      - "5002:5002"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:5002
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__UserName=guest
+      - RabbitMQ__Password=guest
+    networks:
+      - iot-network
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  # 5. Sensor Simulator (Console App giả lập cảm biến gửi data vào Sensor API)
+  sensor-simulator:
+    build:
+      context: ./src
+      dockerfile: SensorSimulator/Dockerfile
+    container_name: iot-sensor-simulator
+    environment:
+      - SENSOR_API_URL=http://sensor-api:5000
+    networks:
+      - iot-network
+    depends_on:
+      sensor-api:
+        condition: service_started
+
+volumes:
+  iot-db-data:
+
+networks:
+  iot-network:
+    driver: bridge

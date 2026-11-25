@@ -1,0 +1,19 @@
+{
+  "name": "he-thong-giam-sat-cam-bien-iot",
+  "version": "1.0.0",
+  "description": "Đề tài 06: Hệ thống giám sát cảm biến IoT - Kiến trúc phân tán (RabbitMQ, Express, SQLite, Socket.io)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "simulate": "node simulator.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "amqplib": "^2.4.1",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4",
+    "sqlite3": "^6.0.1"
+  }
+}
