@@ -35,12 +35,46 @@ function playAlertBeep() {
   } catch (e) {}
 }
 
+let cachedViVoice = null;
+function loadVietnameseVoice() {
+  if (!window.speechSynthesis) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices || voices.length === 0) return null;
+
+  cachedViVoice =
+    voices.find(v => v.lang.toLowerCase().startsWith('vi') && (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('HoaiMy') || v.name.includes('NamMinh'))) ||
+    voices.find(v => v.lang.toLowerCase().includes('vi')) ||
+    voices.find(v => v.name.toLowerCase().includes('vietnam') || v.name.toLowerCase().includes('tiếng việt')) ||
+    null;
+
+  return cachedViVoice;
+}
+
+if (typeof window !== 'undefined' && window.speechSynthesis) {
+  loadVietnameseVoice();
+  window.speechSynthesis.onvoiceschanged = loadVietnameseVoice;
+}
+
+function formatVietnameseSpeech(text) {
+  return String(text)
+    .replace(/°C/g, ' độ C')
+    .replace(/%/g, ' phần trăm')
+    .replace(/>/g, ' lớn hơn ')
+    .replace(/</g, ' nhỏ hơn ');
+}
+
 function speakAlert(text) {
   if (!voiceAlertEnabled || !window.speechSynthesis) return;
   try {
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
+    const utter = new SpeechSynthesisUtterance(formatVietnameseSpeech(text));
+    const viVoice = cachedViVoice || loadVietnameseVoice();
+    if (viVoice) {
+      utter.voice = viVoice;
+    }
     utter.lang = 'vi-VN';
+    utter.rate = 1.0;
+    utter.pitch = 1.0;
     window.speechSynthesis.speak(utter);
   } catch (e) {}
 }
@@ -53,6 +87,11 @@ function toggleAudioAlert() {
 function toggleVoiceAlert() {
   voiceAlertEnabled = !voiceAlertEnabled;
   document.getElementById('voiceToggleBtn').classList.toggle('active', voiceAlertEnabled);
+  if (voiceAlertEnabled) {
+    speakAlert('Đã bật cảnh báo giọng nói tiếng Việt');
+  } else if (window.speechSynthesis) {
+    window.speechSynthesis.cancel();
+  }
 }
 
 // ================= SIGNALR EVENTS ================= //
