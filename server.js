@@ -29,28 +29,52 @@ app.use(express.static(path.join(__dirname, 'public')));
 // ============================================================== //
 
 /**
+ * Chuẩn hóa payload cảm biến từ cả snake_case và camelCase
+ */
+function parseThreshold(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const num = Number(raw);
+  return Number.isNaN(num) ? null : num;
+}
+
+function buildSensorInput(body, fixedId = null) {
+  const rawMin = body.min_threshold !== undefined ? body.min_threshold : body.minThreshold;
+  const rawMax = body.max_threshold !== undefined ? body.max_threshold : body.maxThreshold;
+  const type = String(body.type || '').trim();
+  const defaultZone = type === 'gas' ? 'B' : type === 'light' ? 'C' : 'A';
+  const zone = ['A', 'B', 'C'].includes(body.zone) ? body.zone : defaultZone;
+
+  return {
+    id: fixedId ? String(fixedId).trim() : String(body.id || '').trim(),
+    name: String(body.name || '').trim(),
+    type,
+    zone,
+    unit: String(body.unit || '').trim(),
+    min_threshold: parseThreshold(rawMin),
+    max_threshold: parseThreshold(rawMax),
+    description: body.description ? String(body.description).trim() : ''
+  };
+}
+
+/**
  * 1. POST /sensors
  * Đăng ký thông tin cảm biến mới hoặc cập nhật cấu hình ngưỡng
- * Body: { id, name, type, unit, min_threshold, max_threshold, description }
+ * Body: { id, name, type, zone, unit, min_threshold, max_threshold, description }
  */
 app.post('/sensors', (req, res) => {
-  const { id, name, type, unit, min_threshold, max_threshold, description } = req.body;
+  const sensor = buildSensorInput(req.body);
 
-  if (!id || !name || !type || !unit) {
+  if (!sensor.id || !sensor.name || !sensor.type || !sensor.unit) {
     return res.status(400).json({
       error: 'Thiếu thông tin bắt buộc: id, name, type, unit'
     });
   }
 
-  const sensor = {
-    id: String(id).trim(),
-    name: String(name).trim(),
-    type: String(type).trim(),
-    unit: String(unit).trim(),
-    min_threshold: min_threshold !== undefined && min_threshold !== '' ? Number(min_threshold) : null,
-    max_threshold: max_threshold !== undefined && max_threshold !== '' ? Number(max_threshold) : null,
-    description: description || ''
-  };
+  if (sensor.min_threshold !== null && sensor.max_threshold !== null && sensor.min_threshold >= sensor.max_threshold) {
+    return res.status(400).json({
+      error: 'Ngưỡng tối thiểu (Min) phải nhỏ hơn ngưỡng tối đa (Max)'
+    });
+  }
 
   db.createSensor(sensor, (err, created) => {
     if (err) {
@@ -63,6 +87,60 @@ app.post('/sensors', (req, res) => {
       message: 'Đăng ký cảm biến thành công',
       data: created
     });
+  });
+});
+
+/**
+ * 1b. PUT /sensors/:id
+ * Cập nhật thông tin và ngưỡng cảnh báo của cảm biến
+ */
+app.put('/sensors/:id', (req, res) => {
+  const sensor = buildSensorInput(req.body, req.params.id);
+
+  if (!sensor.name || !sensor.type || !sensor.unit) {
+    return res.status(400).json({
+      error: 'Thiếu thông tin bắt buộc: name, type, unit'
+    });
+  }
+
+  if (sensor.min_threshold !== null && sensor.max_threshold !== null && sensor.min_threshold >= sensor.max_threshold) {
+    return res.status(400).json({
+      error: 'Ngưỡng tối thiểu (Min) phải nhỏ hơn ngưỡng tối đa (Max)'
+    });
+  }
+
+  db.updateSensor(sensor.id, sensor, (err, updated) => {
+    if (err) {
+      console.error('Lỗi khi cập nhật cảm biến:', err.message);
+      return res.status(500).json({ error: 'Không thể cập nhật thông tin cảm biến' });
+    }
+    if (!updated) {
+      return res.status(404).json({ error: 'Không tìm thấy cảm biến' });
+    }
+    io.emit('sensor_updated', updated);
+    return res.json({
+      message: 'Cập nhật cảm biến thành công',
+      data: updated
+    });
+  });
+});
+
+/**
+ * 1c. DELETE /sensors/:id
+ * Xóa cảm biến và toàn bộ lịch sử đo của cảm biến đó
+ */
+app.delete('/sensors/:id', (req, res) => {
+  const sensorId = req.params.id;
+  db.deleteSensor(sensorId, (err, deleted) => {
+    if (err) {
+      console.error('Lỗi khi xóa cảm biến:', err.message);
+      return res.status(500).json({ error: 'Không thể xóa cảm biến' });
+    }
+    if (!deleted) {
+      return res.status(404).json({ error: 'Không tìm thấy cảm biến' });
+    }
+    io.emit('sensor_deleted', { id: sensorId });
+    return res.json({ message: 'Đã xóa cảm biến thành công', id: sensorId });
   });
 });
 
@@ -164,6 +242,18 @@ app.get('/sensors/:id/readings/latest', (req, res) => {
 app.get('/sensors/:id/readings', (req, res) => {
   const { from, to, limit } = req.query;
   db.getReadingsHistory(req.params.id, { from, to, limit }, (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json(rows);
+  });
+});
+
+/**
+ * 6b. GET /api/readings
+ * Tra cứu lịch sử dữ liệu của tất cả cảm biến (Query: from, to, limit)
+ */
+app.get('/api/readings', (req, res) => {
+  const { from, to, limit } = req.query;
+  db.getAllReadingsHistory({ from, to, limit }, (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
     res.json(rows);
   });
