@@ -146,6 +146,7 @@ app.MapGet("/sensors/{id}/readings/latest", async (string id, SensorDbContext db
 {
     var latest = await db.Readings
         .AsNoTracking()
+        .Include(r => r.Sensor)
         .Where(r => r.SensorId == id)
         .OrderByDescending(r => r.Timestamp)
         .ThenByDescending(r => r.Id)
@@ -159,7 +160,10 @@ app.MapGet("/sensors/{id}/readings/latest", async (string id, SensorDbContext db
  */
 app.MapGet("/sensors/{id}/readings", async (string id, DateTime? from, DateTime? to, int? limit, SensorDbContext db) =>
 {
-    var query = db.Readings.AsNoTracking().Where(r => r.SensorId == id);
+    var query = db.Readings
+        .AsNoTracking()
+        .Include(r => r.Sensor)
+        .Where(r => r.SensorId == id);
 
     if (from.HasValue) query = query.Where(r => r.Timestamp >= from.Value);
     if (to.HasValue) query = query.Where(r => r.Timestamp <= to.Value);
