@@ -18,6 +18,7 @@ db.serialize(() => {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       type TEXT NOT NULL,
+      zone TEXT DEFAULT 'A',
       unit TEXT NOT NULL,
       min_threshold REAL,
       max_threshold REAL,
@@ -25,6 +26,13 @@ db.serialize(() => {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  // Bổ sung cột zone nếu database đã tồn tại từ phiên bản trước
+  db.all(`PRAGMA table_info(sensors)`, [], (err, cols) => {
+    if (!err && Array.isArray(cols) && !cols.some((c) => c.name === 'zone')) {
+      db.run(`ALTER TABLE sensors ADD COLUMN zone TEXT DEFAULT 'A'`);
+    }
+  });
 
   // Bảng dữ liệu đo (readings): lưu giá trị, thời điểm, trạng thái cảnh báo
   db.run(`
@@ -49,13 +57,14 @@ db.serialize(() => {
 
 // 1. Đăng ký / thêm cảm biến mới
 function createSensor(sensor, callback) {
-  const { id, name, type, unit, min_threshold, max_threshold, description } = sensor;
+  const { id, name, type, zone, unit, min_threshold, max_threshold, description } = sensor;
   const sql = `
-    INSERT OR REPLACE INTO sensors (id, name, type, unit, min_threshold, max_threshold, description)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO sensors (id, name, type, zone, unit, min_threshold, max_threshold, description)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `;
-  db.run(sql, [id, name, type, unit, min_threshold, max_threshold, description || ''], function (err) {
-    if (callback) callback(err, { id, ...sensor });
+  const resolvedZone = zone || 'A';
+  db.run(sql, [id, name, type, resolvedZone, unit, min_threshold, max_threshold, description || ''], function (err) {
+    if (callback) callback(err, { id, ...sensor, zone: resolvedZone });
   });
 }
 
@@ -67,6 +76,35 @@ function getAllSensors(callback) {
 // 3. Lấy thông tin 1 cảm biến theo ID
 function getSensorById(id, callback) {
   db.get(`SELECT * FROM sensors WHERE id = ?`, [id], callback);
+}
+
+// 3b. Cập nhật cấu hình cảm biến theo ID
+function updateSensor(id, sensor, callback) {
+  const { name, type, zone, unit, min_threshold, max_threshold, description } = sensor;
+  const sql = `
+    UPDATE sensors
+    SET name = ?, type = ?, zone = ?, unit = ?, min_threshold = ?, max_threshold = ?, description = ?
+    WHERE id = ?
+  `;
+  const resolvedZone = zone || 'A';
+  db.run(sql, [name, type, resolvedZone, unit, min_threshold, max_threshold, description || '', id], function (err) {
+    if (err) return callback && callback(err);
+    if (this.changes === 0) return callback && callback(null, null);
+    getSensorById(id, callback);
+  });
+}
+
+// 3c. Xóa cảm biến và lịch sử đo liên quan
+function deleteSensor(id, callback) {
+  db.serialize(() => {
+    db.run(`DELETE FROM readings WHERE sensor_id = ?`, [id], (readErr) => {
+      if (readErr) return callback && callback(readErr);
+      db.run(`DELETE FROM sensors WHERE id = ?`, [id], function (err) {
+        if (err) return callback && callback(err);
+        if (callback) callback(null, this.changes > 0);
+      });
+    });
+  });
 }
 
 // ================= CÁC HÀM XỬ LÝ READINGS ================= //
@@ -133,6 +171,32 @@ function getReadingsHistory(sensor_id, options = {}, callback) {
   });
 }
 
+// 6b. Lấy lịch sử dữ liệu của tất cả cảm biến (phục vụ lọc "Tất cả cảm biến")
+function getAllReadingsHistory(options = {}, callback) {
+  const { from, to, limit = 100 } = options;
+  let sql = `
+    SELECT r.*, s.name as sensor_name, s.unit
+    FROM readings r
+    JOIN sensors s ON r.sensor_id = s.id
+    WHERE 1=1
+  `;
+  const params = [];
+
+  if (from) {
+    sql += ` AND r.timestamp >= ?`;
+    params.push(from);
+  }
+  if (to) {
+    sql += ` AND r.timestamp <= ?`;
+    params.push(to);
+  }
+
+  sql += ` ORDER BY r.timestamp DESC, r.id DESC LIMIT ?`;
+  params.push(Number(limit));
+
+  db.all(sql, params, callback);
+}
+
 // 7. Lấy danh sách các cảnh báo gần nhất
 function getRecentAlerts(limit = 20, callback) {
   const sql = `
@@ -151,8 +215,11 @@ module.exports = {
   createSensor,
   getAllSensors,
   getSensorById,
+  updateSensor,
+  deleteSensor,
   saveReading,
   getLatestReading,
   getReadingsHistory,
+  getAllReadingsHistory,
   getRecentAlerts
 };
