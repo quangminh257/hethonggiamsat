@@ -1564,12 +1564,49 @@
           const data = await res.json();
           const list = Array.isArray(data) ? data : data.sensors || [];
           if (list.length > 0) {
-            state.sensors = list.map((item) => normalizeSensor(item));
+            const normalizedSensors = list.map((item) => normalizeSensor(item));
+            await Promise.all(
+              normalizedSensors.map(async (sensor) => {
+                try {
+                  const histRes = await fetch(`${API_BASE}/sensors/${encodeURIComponent(sensor.id)}/readings?limit=25`);
+                  if (histRes.ok) {
+                    const rows = await histRes.json();
+                    if (Array.isArray(rows) && rows.length > 0) {
+                      sensor.history = rows.map((r) => {
+                        const d = new Date(r.timestamp || r.recordedAt || Date.now());
+                        return { time: formatTime(d), value: Number(r.value), rawTime: d.toISOString() };
+                      });
+                      sensor.value = sensor.history[sensor.history.length - 1].value;
+                      sensor.prevValue = sensor.history[sensor.history.length - 2]?.value ?? sensor.value;
+                    }
+                  }
+                } catch (_) {}
+              })
+            );
+            state.sensors = normalizedSensors;
             populateSensorSelectors();
             rebuildMultiCharts();
             renderAllViews();
           }
           state.backendConnected = true;
+
+          // Tải danh sách cảnh báo gần đây từ database
+          try {
+            const alertRes = await fetch(`${API_BASE}/api/alerts?limit=20`);
+            if (alertRes.ok) {
+              const alerts = await alertRes.json();
+              if (Array.isArray(alerts) && alerts.length > 0) {
+                state.alertsLog = alerts.map((a) => ({
+                  title: `VƯỢT NGƯỠNG • ${a.sensor_name || a.sensor_id} (${a.sensor_id})`,
+                  time: formatTime(new Date(a.timestamp || Date.now())),
+                  text: a.alert_message || `${a.sensor_name || a.sensor_id}: ${a.value} ${a.unit || ''}`
+                }));
+                state.alertCount = Math.max(state.alertCount, alerts.length);
+                updateSystemKpis();
+                renderAlarmFeed();
+              }
+            }
+          } catch (_) {}
         }
       } catch (_) {
         state.backendConnected = false;
@@ -1590,7 +1627,7 @@
             setTextIfExists('socketStatusText', 'Reconnecting...');
           });
 
-          ['sensor_data', 'sensor_reading', 'new_reading', 'reading_created'].forEach((evt) => {
+          ['reading_update', 'sensor_data', 'sensor_reading', 'new_reading', 'reading_created'].forEach((evt) => {
             socket.on(evt, (payload) => {
               const id = payload.sensorId || payload.sensor_id || payload.id;
               const val = Number(payload.value);
@@ -1604,6 +1641,46 @@
               }
             });
           });
+
+          socket.on('sensor_created', (raw) => {
+            const incoming = normalizeSensor(raw);
+            if (!incoming.id || state.sensors.some((s) => s.id === incoming.id)) return;
+            incoming.history.push({ time: formatTime(new Date()), value: incoming.value, rawTime: new Date().toISOString() });
+            state.sensors.unshift(incoming);
+            saveSensorsToStorage();
+            populateSensorSelectors();
+            rebuildMultiCharts();
+            renderAllViews();
+          });
+
+          socket.on('sensor_updated', (raw) => {
+            const updated = normalizeSensor(raw);
+            const target = state.sensors.find((s) => s.id === updated.id);
+            if (!target) return;
+            Object.assign(target, {
+              name: updated.name,
+              type: updated.type,
+              zone: updated.zone,
+              unit: updated.unit,
+              description: updated.description,
+              minThreshold: updated.minThreshold,
+              maxThreshold: updated.maxThreshold,
+              scaleMax: updated.scaleMax
+            });
+            saveSensorsToStorage();
+            populateSensorSelectors();
+            rebuildMultiCharts();
+            renderAllViews();
+          });
+
+          socket.on('sensor_deleted', ({ id }) => {
+            if (!id || !state.sensors.some((s) => s.id === id)) return;
+            state.sensors = state.sensors.filter((s) => s.id !== id);
+            saveSensorsToStorage();
+            populateSensorSelectors();
+            rebuildMultiCharts();
+            renderAllViews();
+          });
         } catch (_) {
           setTextIfExists('socketStatusText', 'Standalone Sim');
         }
@@ -1612,13 +1689,15 @@
 
     function normalizeSensor(raw) {
       const type = (raw.type || 'other').toLowerCase();
-      const maxVal = raw.maxThreshold !== undefined && raw.maxThreshold !== null && raw.maxThreshold !== '' ? Number(raw.maxThreshold) : null;
-      const minVal = raw.minThreshold !== undefined && raw.minThreshold !== null && raw.minThreshold !== '' ? Number(raw.minThreshold) : null;
+      const rawMax = raw.maxThreshold !== undefined ? raw.maxThreshold : raw.max_threshold;
+      const rawMin = raw.minThreshold !== undefined ? raw.minThreshold : raw.min_threshold;
+      const maxVal = rawMax !== undefined && rawMax !== null && rawMax !== '' ? Number(rawMax) : null;
+      const minVal = rawMin !== undefined && rawMin !== null && rawMin !== '' ? Number(rawMin) : null;
       const defaultScale = { temperature: 50, humidity: 100, gas: 1000, light: 1200, pressure: 1100 }[type] || 100;
-      const initialVal = raw.value !== undefined ? Number(raw.value) : Number((((minVal ?? 0) + (maxVal ?? 50)) / 2).toFixed(1));
+      const initialVal = raw.value !== undefined ? Number(raw.value) : Number((((minVal ?? 0) + (maxVal ?? defaultScale * 0.5)) / 2).toFixed(1));
 
       return {
-        id: raw.id || raw.sensorId,
+        id: raw.id || raw.sensorId || raw.sensor_id,
         name: raw.name || raw.id,
         type,
         zone: ['A', 'B', 'C'].includes(raw.zone) ? raw.zone : (type === 'gas' ? 'B' : type === 'light' ? 'C' : 'A'),
@@ -1729,6 +1808,21 @@
       if (loadBar) loadBar.style.width = `${Math.floor(26 + Math.random() * 28)}%`;
     }
 
+    async function publishOrSimulateReading(sensorId, value, source) {
+      const nowIso = new Date().toISOString();
+      if (state.backendConnected && API_BASE) {
+        try {
+          const res = await fetch(`${API_BASE}/sensors/${encodeURIComponent(sensorId)}/readings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ value, timestamp: nowIso })
+          });
+          if (res.ok) return;
+        } catch (_) {}
+      }
+      processIncomingReading({ sensorId, value, timestamp: nowIso, source });
+    }
+
     function triggerSimulatedCrisis(specificSensorId = null) {
       if (state.sensors.length === 0) return;
       const target = specificSensorId
@@ -1739,28 +1833,16 @@
       const maxRef = target.maxThreshold !== null ? target.maxThreshold : target.value * 1.25;
       const spikeValue = Number((maxRef * (1.22 + Math.random() * 0.14)).toFixed(1));
 
-      processIncomingReading({
-        sensorId: target.id,
-        value: spikeValue,
-        timestamp: new Date().toISOString(),
-        source: 'CRISIS_INJECTION'
-      });
-
+      publishOrSimulateReading(target.id, spikeValue, 'CRISIS_INJECTION');
       showToast(`SỰ CỐ VƯỢT NGƯỠNG: ${target.name} (${target.id}) tăng vọt lên ${spikeValue} ${target.unit}!`, true);
     }
 
     function recoverAllSensors() {
-      const nowIso = new Date().toISOString();
       state.sensors.forEach((s) => {
         const low = s.minThreshold !== null ? s.minThreshold : 0;
         const high = s.maxThreshold !== null ? s.maxThreshold : s.scaleMax * 0.6;
         const nominal = Number(((low + high) / 2).toFixed(1));
-        processIncomingReading({
-          sensorId: s.id,
-          value: nominal,
-          timestamp: nowIso,
-          source: 'RECOVERY_CMD'
-        });
+        publishOrSimulateReading(s.id, nominal, 'RECOVERY_CMD');
       });
       dismissBanner();
       showToast('Đã khôi phục toàn bộ cảm biến về ngưỡng vận hành an toàn!');
@@ -2332,30 +2414,38 @@
 
       let rows = [];
 
-      if (state.backendConnected && API_BASE && sensorId !== 'ALL') {
+      if (state.backendConnected && API_BASE) {
         try {
           const params = new URLSearchParams({ limit: String(limit) });
           if (fromVal) params.append('from', new Date(fromVal).toISOString());
           if (toVal) params.append('to', new Date(toVal).toISOString());
 
-          const res = await fetch(`${API_BASE}/sensors/${encodeURIComponent(sensorId)}/readings?${params.toString()}`);
+          const endpoint = sensorId === 'ALL'
+            ? `${API_BASE}/api/readings?${params.toString()}`
+            : `${API_BASE}/sensors/${encodeURIComponent(sensorId)}/readings?${params.toString()}`;
+
+          const res = await fetch(endpoint);
           if (res.ok) {
             const data = await res.json();
             const list = Array.isArray(data) ? data : data.readings || data.data || [];
-            const sensor = state.sensors.find((s) => s.id === sensorId);
             rows = list.map((r, idx) => {
+              const sId = r.sensor_id || r.sensorId || sensorId;
+              const sensor = state.sensors.find((s) => s.id === sId);
               const val = Number(r.value);
+              const minT = r.min_threshold !== undefined ? r.min_threshold : (r.minThreshold ?? sensor?.minThreshold ?? null);
+              const maxT = r.max_threshold !== undefined ? r.max_threshold : (r.maxThreshold ?? sensor?.maxThreshold ?? null);
+              const alertFlag = r.is_alert !== undefined ? Boolean(r.is_alert) : (r.isAlert !== undefined ? Boolean(r.isAlert) : (sensor ? isSensorAlert(sensor, val) : false));
               return {
                 id: r.id || idx + 1,
                 recordedAt: r.recordedAt || r.timestamp || new Date().toISOString(),
                 timeDisplay: new Date(r.recordedAt || r.timestamp || Date.now()).toLocaleString('vi-VN'),
-                sensorId,
-                sensorName: sensor?.name || sensorId,
+                sensorId: sId,
+                sensorName: r.sensor_name || sensor?.name || sId,
                 value: val,
-                unit: sensor?.unit || '',
-                minThreshold: sensor?.minThreshold ?? null,
-                maxThreshold: sensor?.maxThreshold ?? null,
-                isAlert: r.isAlert !== undefined ? Boolean(r.isAlert) : (sensor ? isSensorAlert(sensor, val) : false)
+                unit: r.unit || sensor?.unit || '',
+                minThreshold: minT,
+                maxThreshold: maxT,
+                isAlert: alertFlag
               };
             });
           }
@@ -2541,6 +2631,32 @@
       if (editingId) {
         const target = state.sensors.find((s) => s.id === editingId);
         if (!target) return;
+
+        const updatePayload = {
+          name,
+          type,
+          zone,
+          unit,
+          description,
+          min_threshold: minThreshold,
+          max_threshold: maxThreshold
+        };
+
+        if (state.backendConnected && API_BASE) {
+          try {
+            const res = await fetch(`${API_BASE}/sensors/${encodeURIComponent(editingId)}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(updatePayload)
+            });
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              showToast(err.error || err.message || 'Lỗi khi cập nhật cảm biến trên server!', true);
+              return;
+            }
+          } catch (_) {}
+        }
+
         Object.assign(target, {
           name,
           type,
@@ -2551,14 +2667,6 @@
           maxThreshold,
           scaleMax: maxThreshold ? Math.max(target.scaleMax, maxThreshold * 1.35) : target.scaleMax
         });
-
-        if (state.backendConnected && API_BASE) {
-          fetch(`${API_BASE}/sensors/${encodeURIComponent(editingId)}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, type, zone, unit, description, minThreshold, maxThreshold })
-          }).catch(() => {});
-        }
 
         saveSensorsToStorage();
         populateSensorSelectors();
@@ -2574,7 +2682,16 @@
         return;
       }
 
-      const payload = { id, name, type, zone, unit, minThreshold, maxThreshold, description };
+      const payload = {
+        id,
+        name,
+        type,
+        zone,
+        unit,
+        min_threshold: minThreshold,
+        max_threshold: maxThreshold,
+        description
+      };
 
       if (state.backendConnected && API_BASE) {
         try {
@@ -2585,15 +2702,17 @@
           });
           if (!res.ok) {
             const err = await res.json().catch(() => ({}));
-            showToast(err.message || 'Lỗi khi tạo cảm biến trên server!', true);
+            showToast(err.error || err.message || 'Lỗi khi tạo cảm biến trên server!', true);
             return;
           }
         } catch (_) {}
       }
 
-      const newSensor = normalizeSensor(payload);
-      newSensor.history.push({ time: formatTime(new Date()), value: newSensor.value, rawTime: new Date().toISOString() });
-      state.sensors.push(newSensor);
+      if (!state.sensors.some((s) => s.id === id)) {
+        const newSensor = normalizeSensor(payload);
+        newSensor.history.push({ time: formatTime(new Date()), value: newSensor.value, rawTime: new Date().toISOString() });
+        state.sensors.push(newSensor);
+      }
 
       saveSensorsToStorage();
       populateSensorSelectors();
@@ -2603,18 +2722,25 @@
       showToast(`Đã đăng ký và kích hoạt cảm biến ${id} (${name})!`);
     }
 
-    function deleteSensor(sensorId) {
+    async function deleteSensor(sensorId) {
       if (state.sensors.length <= 1) {
         showToast('Hệ thống cần giữ tối thiểu 1 cảm biến đang hoạt động!', true);
         return;
       }
       if (!confirm(`Bạn có chắc muốn xóa cảm biến "${sensorId}" khỏi hệ thống giám sát?`)) return;
 
-      state.sensors = state.sensors.filter((s) => s.id !== sensorId);
       if (state.backendConnected && API_BASE) {
-        fetch(`${API_BASE}/sensors/${encodeURIComponent(sensorId)}`, { method: 'DELETE' }).catch(() => {});
+        try {
+          const res = await fetch(`${API_BASE}/sensors/${encodeURIComponent(sensorId)}`, { method: 'DELETE' });
+          if (!res.ok && res.status !== 404) {
+            const err = await res.json().catch(() => ({}));
+            showToast(err.error || 'Lỗi khi xóa cảm biến trên server!', true);
+            return;
+          }
+        } catch (_) {}
       }
 
+      state.sensors = state.sensors.filter((s) => s.id !== sensorId);
       saveSensorsToStorage();
       populateSensorSelectors();
       rebuildMultiCharts();

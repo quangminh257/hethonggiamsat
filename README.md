@@ -1,6 +1,6 @@
 # Đề tài 06 – Hệ thống giám sát cảm biến IoT
 > **Học phần**: Phát triển ứng dụng phân tán  
-> **Nền tảng**: C# / .NET 8 (tương thích .NET 10), ASP.NET Core Minimal API, RabbitMQ, SignalR, SQLite, Docker & Docker Compose.
+> **Nền tảng**: C# / .NET 10, ASP.NET Core Minimal API, RabbitMQ, SignalR, SQLite, Docker & Docker Compose.
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Tiêu chuẩn yêu cầu | Triển khai trong đề tài | Trạng thái |
 | :--- | :--- | :---: |
-| **Ngôn ngữ & Nền tảng** | C#, .NET 8 / .NET 10 | ✅ Đạt |
+| **Ngôn ngữ & Nền tảng** | C#, .NET 10 | ✅ Đạt |
 | **Kiểu API** | ASP.NET Core Minimal API (`SensorApi`) | ✅ Đạt |
 | **Cơ chế Realtime** | SignalR Hub (`NotificationService`) | ✅ Đạt |
 | **Hàng đợi thông điệp** | RabbitMQ Broker (`RabbitMQ.Client`) | ✅ Đạt |
@@ -48,12 +48,16 @@
 
 | Phương thức | Endpoint | Chức năng |
 | :--- | :--- | :--- |
-| `POST` | `/sensors` | Đăng ký thông tin cảm biến (ID, Name, Type, Unit, Min/Max Threshold) |
+| `POST` | `/sensors` | Đăng ký thông tin cảm biến (ID, Name, Type, Zone, Unit, Min/Max Threshold) |
 | `GET` | `/sensors` | Lấy danh sách tất cả cảm biến đã đăng ký |
 | `GET` | `/sensors/{id}` | Lấy chi tiết thông tin cấu hình của 1 cảm biến |
+| `PUT` | `/sensors/{id}` | Cập nhật thông tin và ngưỡng cảnh báo của cảm biến |
+| `DELETE` | `/sensors/{id}` | Xóa cảm biến và lịch sử đo liên quan |
 | `POST` | `/sensors/{id}/readings` | Tiếp nhận số đo từ cảm biến, đẩy vào hàng đợi RabbitMQ |
 | `GET` | `/sensors/{id}/readings/latest` | Tra cứu dữ liệu gần nhất của từng cảm biến |
 | `GET` | `/sensors/{id}/readings` | Tra cứu lịch sử dữ liệu theo khoảng thời gian (`from`, `to`, `limit`) |
+| `GET` | `/api/readings` | Tra cứu lịch sử dữ liệu của tất cả cảm biến |
+| `GET` | `/api/alerts` | Lấy danh sách lịch sử cảnh báo vượt ngưỡng |
 | `GET` | `/health` | Kiểm tra tình trạng sức khỏe của service |
 
 ---

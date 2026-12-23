@@ -3,7 +3,7 @@ using Common.Models;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 Console.WriteLine("===================================================================");
-Console.WriteLine("🚀 Sensor Simulator (.NET 8): Đang khởi tạo bộ giả lập cảm biến...");
+Console.WriteLine("🚀 Sensor Simulator (.NET 10): Đang khởi tạo bộ giả lập cảm biến...");
 Console.WriteLine("===================================================================");
 
 var apiBaseUrl = Environment.GetEnvironmentVariable("SENSOR_API_URL") ?? "http://localhost:5000";

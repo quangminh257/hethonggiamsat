@@ -33,7 +33,18 @@ public record CreateSensorRequest(
     string Unit,
     double? MinThreshold,
     double? MaxThreshold,
-    string? Description
+    string? Description,
+    string? Zone = null
+);
+
+public record UpdateSensorRequest(
+    string Name,
+    string Type,
+    string Unit,
+    double? MinThreshold,
+    double? MaxThreshold,
+    string? Description,
+    string? Zone = null
 );
 
 public record SendReadingRequest(

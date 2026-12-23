@@ -28,5 +28,12 @@ public class SensorDbContext : DbContext
             Database.ExecuteSqlRaw("PRAGMA synchronous=NORMAL;");
         }
         catch { }
+
+        // Bổ sung cột Zone nếu file SQLite cũ đã được tạo trước đó
+        try
+        {
+            Database.ExecuteSqlRaw("ALTER TABLE Sensors ADD COLUMN Zone TEXT NOT NULL DEFAULT 'A';");
+        }
+        catch { }
     }
 }

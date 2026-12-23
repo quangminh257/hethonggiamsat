@@ -1,4 +1,4 @@
-// IoT Ultra Command Center - SignalR Client Logic (.NET 8)
+// IoT Ultra Command Center - SignalR Client Logic (.NET 10)
 const API_BASE = "http://localhost:5000";
 
 const connection = new signalR.HubConnectionBuilder()
@@ -598,7 +598,7 @@ async function handleCreateSensor(e) {
     unit: document.getElementById('sensorUnit').value.trim(),
     minThreshold: document.getElementById('sensorMin').value !== '' ? Number(document.getElementById('sensorMin').value) : null,
     maxThreshold: document.getElementById('sensorMax').value !== '' ? Number(document.getElementById('sensorMax').value) : null,
-    description: document.getElementById('sensorDesc').value.trim()
+    description: document.getElementById('sensorDesc')?.value?.trim() || ''
   };
 
   try {
