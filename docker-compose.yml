@@ -12,10 +12,11 @@ services:
     networks:
       - iot-network
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "check_running"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
-      timeout: 5s
-      retries: 5
+      timeout: 15s
+      retries: 10
+      start_period: 30s
 
   # 2. Sensor API (ASP.NET Core Minimal API)
   sensor-api:
