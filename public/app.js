@@ -101,7 +101,7 @@ function speakAlert(text) {
 
 function toggleAudioAlert() {
   audioAlertEnabled = !audioAlertEnabled;
-  document.getElementById('audioToggleBtn').classList.toggle('active', audioAlertEnabled);
+  document.getElementById('aauodieenj dioToggleBtn').classList.toggle('active', audioAlertEnabled);
   showToast(audioAlertEnabled ? 'Đã bật âm thanh Beep' : 'Đã tắt âm thanh Beep', 'info');
 }
 

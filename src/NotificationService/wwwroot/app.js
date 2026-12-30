@@ -104,6 +104,7 @@ document.addEventListener('keydown', (e) => {
 
 // ==================== KHỞI TẠO HỆ THỐNG ====================
 document.addEventListener('DOMContentLoaded', async () => {
+  initTheme();
   loadSensorsFromStorageOrDefault();
   populateSensorSelectors();
   initMainChart();
@@ -927,6 +928,10 @@ function updateMultiCharts() {
 }
 
 function buildChartOptions(showGridX) {
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const tickColor = isDark ? '#94a3b8' : '#475569';
+  const gridColor = isDark ? 'rgba(148, 163, 184, 0.14)' : '#e2e8f0';
+
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -945,12 +950,12 @@ function buildChartOptions(showGridX) {
     },
     scales: {
       x: {
-        ticks: { color: '#475569', font: { size: 11, family: 'Be Vietnam Pro' }, maxRotation: 0 },
-        grid: { display: showGridX, color: '#e2e8f0' }
+        ticks: { color: tickColor, font: { size: 11, family: 'Be Vietnam Pro' }, maxRotation: 0 },
+        grid: { display: showGridX, color: gridColor }
       },
       y: {
-        ticks: { color: '#475569', font: { size: 11, family: 'Be Vietnam Pro' } },
-        grid: { color: '#e2e8f0' }
+        ticks: { color: tickColor, font: { size: 11, family: 'Be Vietnam Pro' } },
+        grid: { color: gridColor }
       }
     }
   };
@@ -1420,7 +1425,52 @@ async function deleteSensor(sensorId) {
   showToast(`Đã xóa cảm biến "${displayName}".`);
 }
 
-// ==================== ÂM THANH, GIỌNG ĐỌC & TIỆN ÍCH ====================
+// ==================== GIAO DIỆN SÁNG / TỐI, ÂM THANH & TIỆN ÍCH ====================
+const THEME_KEY = 'iot_theme_mode';
+
+function initTheme() {
+  let saved = 'light';
+  try {
+    saved = localStorage.getItem(THEME_KEY) || 'light';
+  } catch (_) {}
+  applyTheme(saved);
+}
+
+function applyTheme(mode) {
+  const isDark = mode === 'dark';
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+
+  const btn = document.getElementById('themeToggleBtn');
+  const icon = document.getElementById('themeIcon');
+  const label = document.getElementById('themeLabel');
+
+  if (btn) btn.classList.toggle('active', isDark);
+  if (icon) icon.className = isDark ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+  if (label) label.textContent = isDark ? 'Giao diện Sáng' : 'Giao diện Tối';
+
+  const tickColor = isDark ? '#94a3b8' : '#475569';
+  const gridColor = isDark ? 'rgba(148, 163, 184, 0.14)' : '#e2e8f0';
+  const allCharts = [state.mainChart, ...Object.values(state.subCharts)];
+  allCharts.forEach((chart) => {
+    if (!chart) return;
+    chart.options.scales.x.ticks.color = tickColor;
+    chart.options.scales.x.grid.color = gridColor;
+    chart.options.scales.y.ticks.color = tickColor;
+    chart.options.scales.y.grid.color = gridColor;
+    chart.update('none');
+  });
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  const next = current === 'dark' ? 'light' : 'dark';
+  try {
+    localStorage.setItem(THEME_KEY, next);
+  } catch (_) {}
+  applyTheme(next);
+  showToast(next === 'dark' ? 'Đã chuyển sang giao diện Tối (Đen).' : 'Đã chuyển sang giao diện Sáng (Trắng).');
+}
+
 function toggleAudioAlert() {
   state.audioEnabled = !state.audioEnabled;
   document.getElementById('audioToggleBtn')?.classList.toggle('active', state.audioEnabled);
