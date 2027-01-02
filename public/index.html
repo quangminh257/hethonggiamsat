@@ -2333,6 +2333,7 @@
       if (sel && s) {
         sel.value = sensorId;
         updateMainChart();
+        document.getElementById('mainRealtimeChart')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         showToast(`Đang xem biểu đồ của: ${s.name}`);
       }
     }
@@ -3111,6 +3112,7 @@
       if (filterMode === 'alert') rows = rows.filter((r) => r.isAlert);
       if (filterMode === 'safe') rows = rows.filter((r) => !r.isAlert);
 
+      rows.sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
       rows = rows.slice(0, limit);
       state.lastQueriedRows = rows;
       renderHistoryTable(rows);
@@ -3200,7 +3202,9 @@
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       URL.revokeObjectURL(url);
     }
 
@@ -3454,7 +3458,18 @@
     function toggleVoiceAlert() {
       state.voiceEnabled = !state.voiceEnabled;
       document.getElementById('voiceToggleBtn')?.classList.toggle('active', state.voiceEnabled);
-      showToast(state.voiceEnabled ? 'Đã bật giọng đọc cảnh báo.' : 'Đã tắt giọng đọc cảnh báo.');
+      if (!state.voiceEnabled) {
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        showToast('Đã tắt giọng đọc cảnh báo.');
+      } else {
+        const viVoice = cachedViVoice || getVietnameseVoice();
+        if (!viVoice) {
+          showToast('Đã bật giọng đọc, nhưng máy chưa có giọng tiếng Việt (nên dùng Microsoft Edge hoặc cài gói giọng vi-VN).', true);
+        } else {
+          showToast(`Đã bật giọng đọc cảnh báo tiếng Việt (${viVoice.name}).`);
+          speakVietnamese('Đã bật giọng đọc cảnh báo tiếng Việt.', { force: true });
+        }
+      }
     }
 
     function playBeepSound() {
@@ -3475,20 +3490,47 @@
       } catch (_) {}
     }
 
+    let cachedViVoice = null;
+    function getVietnameseVoice() {
+      if (!('speechSynthesis' in window)) return null;
+      const voices = window.speechSynthesis.getVoices() || [];
+      if (voices.length === 0) return null;
+
+      cachedViVoice =
+        voices.find((v) => v.lang.toLowerCase().startsWith('vi') && /natural|google|hoaimy|namminh/i.test(v.name)) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('vi')) ||
+        voices.find((v) => /vietnam|tiếng việt/i.test(v.name)) ||
+        null;
+
+      return cachedViVoice;
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      getVietnameseVoice();
+      window.speechSynthesis.onvoiceschanged = getVietnameseVoice;
+    }
+
     function formatUnitForSpeech(unit) {
       const map = { '°C': 'độ C', '%': 'phần trăm', 'ppm': 'pê pê em', 'lux': 'lắc', 'hPa': 'héc tô pát can' };
       return map[unit] || unit;
     }
 
-    function speakVietnamese(text) {
+    function speakVietnamese(text, { force = false } = {}) {
       if (!('speechSynthesis' in window)) return;
       const now = Date.now();
-      if (now - state.lastVoiceAlertAt < 5500) return;
+      if (!force && now - state.lastVoiceAlertAt < 5500) return;
       state.lastVoiceAlertAt = now;
+
+      const viVoice = cachedViVoice || getVietnameseVoice();
+      window.speechSynthesis.cancel();
 
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'vi-VN';
-      utter.rate = 1.05;
+      utter.rate = 1.0;
+      utter.pitch = 1.0;
+      if (viVoice) {
+        utter.voice = viVoice;
+      }
       window.speechSynthesis.speak(utter);
     }
 

@@ -79,6 +79,9 @@ function formatVietnameseSpeech(text) {
   return String(text)
     .replace(/°C/g, ' độ C')
     .replace(/%/g, ' phần trăm')
+    .replace(/\bppm\b/gi, ' pê pê em')
+    .replace(/\blux\b/gi, ' lắc')
+    .replace(/\bhPa\b/gi, ' héc tô pát can')
     .replace(/>/g, ' lớn hơn ')
     .replace(/</g, ' nhỏ hơn ');
 }
@@ -101,7 +104,7 @@ function speakAlert(text) {
 
 function toggleAudioAlert() {
   audioAlertEnabled = !audioAlertEnabled;
-  document.getElementById('aauodieenj dioToggleBtn').classList.toggle('active', audioAlertEnabled);
+  document.getElementById('audioToggleBtn')?.classList.toggle('active', audioAlertEnabled);
   showToast(audioAlertEnabled ? 'Đã bật âm thanh Beep' : 'Đã tắt âm thanh Beep', 'info');
 }
 
